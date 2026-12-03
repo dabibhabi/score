@@ -38,7 +38,7 @@ jobs:
             repo: .repository.full_name,
             ref: .ref,
             pusher: .pusher.name,
-            commits: [.commits[] | {id, message, author: .author.name, timestamp, url}]
+            commits: [.commits[] | {id, message, author: (.author.username // .author.name), timestamp, url}]
           }' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/payload.json"
           curl --fail-with-body -sS -X POST "$TRACKER_URL" \
             -H "Authorization: Bearer $ID_TOKEN" \
