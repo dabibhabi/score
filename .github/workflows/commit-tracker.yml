@@ -1,0 +1,47 @@
+name: Commit Tracker
+
+# Sends every pushed commit to the gdg-event-project Cloud Function (track_commit).
+# Auth: GitHub OIDC -> Workload Identity Federation -> Google ID token (no stored keys),
+# plus the X-Tracker-Token shared secret as a second gate.
+on:
+  push:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    if: ${{ vars.TRACKER_URL != '' && vars.WIF_PROVIDER != '' && vars.WIF_SERVICE_ACCOUNT != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sign in to Google (keyless)
+        id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.WIF_SERVICE_ACCOUNT }}
+          token_format: id_token
+          id_token_audience: ${{ vars.TRACKER_URL }}
+          id_token_include_email: true
+
+      - name: Send commits to tracker
+        env:
+          TRACKER_URL: ${{ vars.TRACKER_URL }}
+          TRACKER_TOKEN: ${{ secrets.TRACKER_TOKEN }}
+          ID_TOKEN: ${{ steps.auth.outputs.id_token }}
+        run: |
+          jq '{
+            repo: .repository.full_name,
+            ref: .ref,
+            pusher: .pusher.name,
+            commits: [.commits[] | {id, message, author: .author.name, timestamp, url}]
+          }' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/payload.json"
+          curl --fail-with-body -sS -X POST "$TRACKER_URL" \
+            -H "Authorization: Bearer $ID_TOKEN" \
+            -H "Content-Type: application/json" \
+            -H "X-Tracker-Token: $TRACKER_TOKEN" \
+            --data @"$RUNNER_TEMP/payload.json"
